@@ -1,0 +1,11 @@
+dataset/
+zip_data/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+.env
+.venv
+env/
+kaggle.json
