@@ -31,8 +31,11 @@ class ECSSDDataset(Dataset):
 
 def get_loaders():
     """Creates and returns train, validation, and test dataloaders."""
-    image_paths = sorted(glob.glob(os.path.join(config.DATA_PATH, config.IMAGE_DIR, '*.png')))
+    image_paths = sorted(glob.glob(os.path.join(config.DATA_PATH, config.IMAGE_DIR, '*.jpg')))
     mask_paths = sorted(glob.glob(os.path.join(config.DATA_PATH, config.MASK_DIR, '*.png')))
+
+    print("Looking for images in:", os.path.join(config.DATA_PATH, config.IMAGE_DIR))
+    print("Looking for masks in:", os.path.join(config.DATA_PATH, config.MASK_DIR))
 
     if not image_paths or not mask_paths:
         raise FileNotFoundError("Dataset files not found. Check config.py paths.")
