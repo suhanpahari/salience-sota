@@ -11,3 +11,6 @@ env/
 kaggle.json
 checkpoints/
 logs/
+old test/
+check.py
+bckups/

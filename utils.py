@@ -1,101 +1,11 @@
-# # saliency_project/utils.py
-
-# import numpy as np
-# import torch
-# import config
-
-# def calculate_mae(pred, gt):
-#     """Calculate Mean Absolute Error."""
-#     mae = np.mean(np.abs(pred - gt))
-#     return mae
-
-# def calculate_f_measure(pred, gt, beta_squared=config.BETA_SQUARED):
-#     """Calculate F-measure score."""
-#     # Binarize the prediction at 255 thresholds
-#     thresholds = np.linspace(0, 1, 256)
-    
-#     # Ensure gt is binary
-#     gt_binary = (gt > 0.5).astype(np.float32)
-    
-#     f_scores = []
-#     for thresh in thresholds:
-#         pred_binary = (pred >= thresh).astype(np.float32)
-        
-#         tp = np.sum((pred_binary == 1) & (gt_binary == 1))
-#         fp = np.sum((pred_binary == 1) & (gt_binary == 0))
-#         fn = np.sum((pred_binary == 0) & (gt_binary == 1))
-        
-#         precision = tp / (tp + fp + 1e-8)
-#         recall = tp / (tp + fn + 1e-8)
-        
-#         f_score = (1 + beta_squared) * (precision * recall) / (beta_squared * precision + recall + 1e-8)
-#         f_scores.append(f_score)
-        
-#     return np.max(f_scores)
-
-# def _object(pred, gt):
-#     """Object-based similarity metric."""
-#     fg = pred * gt
-#     bg = (1 - pred) * (1 - gt)
-    
-#     u = np.mean(gt)
-#     if u == 0:
-#         return np.mean(bg)
-#     elif u == 1:
-#         return np.mean(fg)
-#     else:
-#         return u * np.sum(fg) / np.sum(gt) + (1-u) * np.sum(bg) / np.sum(1-gt)
-
-# def _S_region(pred, gt):
-#     """Region-based similarity metric."""
-#     X, Y = np.mean(pred), np.mean(gt)
-#     sigma_x = np.std(pred)
-#     sigma_y = np.std(gt)
-    
-#     # Covariance using the formula cov(X,Y) = E[XY] - E[X]E[Y]
-#     sigma_xy = np.mean(pred * gt) - X * Y
-    
-#     alpha = 2 * X * Y / (X**2 + Y**2 + 1e-8)
-#     beta = 2 * sigma_x * sigma_y / (sigma_x**2 + sigma_y**2 + 1e-8)
-#     gamma = 2 * sigma_xy / (sigma_x**2 + sigma_y**2 + 1e-8)
-    
-#     return alpha * 0.5 + beta * 0.3 + gamma * 0.2
-
-# def calculate_s_measure(pred, gt):
-#     """
-#     Calculate S-measure. A simplified numpy implementation.
-#     For official results, use a standard library like pysodmetrics.
-#     """
-#     alpha = 0.5
-#     y = np.mean(gt)
-#     if y == 0:
-#         x = np.mean(pred)
-#         s_region = 1.0 - x
-#         s_object = 1.0 - x
-#     elif y == 1:
-#         x = np.mean(pred)
-#         s_region = x
-#         s_object = x
-#     else:
-#         s_object = _object(pred, gt)
-#         s_region = _S_region(pred, gt)
-
-#     return alpha * s_object + (1 - alpha) * s_region
-
-# def save_checkpoint(state, filename="my_checkpoint.pth.tar"):
-#     print("=> Saving checkpoint")
-#     torch.save(state, filename)
-
-# def load_checkpoint(checkpoint, model):
-#     print("=> Loading checkpoint")
-#     model.load_state_dict(checkpoint["state_dict"])
-
-# saliency_model/utils.py
-
 import torch
 import torch.nn as nn
+import torch.optim as optim
 import os
-from typing import Tuple
+import logging
+import numpy as np
+from typing import Tuple, Dict, Any
+from datetime import datetime
 
 class AverageMeter:
     """Computes and stores the average and current value."""
@@ -114,49 +24,242 @@ class AverageMeter:
         self.count += n
         self.avg = self.sum / self.count if self.count != 0 else 0
 
+class EarlyStopping:
+    """Early stopping utility to prevent overfitting."""
+    def __init__(self, patience=10, min_delta=0, restore_best_weights=True):
+        self.patience = patience
+        self.min_delta = min_delta
+        self.restore_best_weights = restore_best_weights
+        self.best_loss = None
+        self.counter = 0
+        self.best_weights = None
+
+    def __call__(self, val_loss, model):
+        if self.best_loss is None:
+            self.best_loss = val_loss
+            self.save_checkpoint(model)
+        elif self.best_loss - val_loss > self.min_delta:
+            self.best_loss = val_loss
+            self.counter = 0
+            self.save_checkpoint(model)
+        else:
+            self.counter += 1
+
+        if self.counter >= self.patience:
+            if self.restore_best_weights:
+                model.load_state_dict(self.best_weights)
+            return True
+        return False
+
+    def save_checkpoint(self, model):
+        """Saves model when validation loss decreases."""
+        self.best_weights = model.state_dict().copy()
+
+def setup_logger(name: str, log_file: str, level=logging.INFO):
+    """Setup logger with file and console handlers."""
+    logger = logging.getLogger(name)
+    logger.setLevel(level)
+    
+    # Clear any existing handlers
+    logger.handlers = []
+    
+    # Create formatters
+    formatter = logging.Formatter(
+        '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
+    
+    # File handler
+    file_handler = logging.FileHandler(log_file)
+    file_handler.setFormatter(formatter)
+    logger.addHandler(file_handler)
+    
+    # Console handler
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(formatter)
+    logger.addHandler(console_handler)
+    
+    return logger
+
 def get_device():
-    """Gets the device, with a fallback to CPU."""
+    """Gets the device with detailed information."""
     if torch.cuda.is_available():
-        print("Using CUDA device.")
-        return torch.device("cuda")
+        device = torch.device("cuda")
+        print(f"Using CUDA device: {torch.cuda.get_device_name()}")
+        print(f"CUDA memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB")
+        return device
     print("Using CPU device.")
     return torch.device("cpu")
 
-def prepare_dummy_data(num_samples: int, image_size: Tuple[int, int], batch_size: int):
-    """Generates dummy image data for pretext training."""
-    images = torch.randn(num_samples, 3, *image_size)
-    masks = torch.randint(0, 2, (num_samples, 1, *image_size)).float()
-    dataset = torch.utils.data.TensorDataset(images, masks)
-    dataloader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=True)
-    print(f"Generated {num_samples} dummy images of size {image_size}.")
-    return dataloader
+def get_optimizer(model, cfg):
+    """Create optimizer based on configuration."""
+    if hasattr(cfg, 'OPTIMIZER') and cfg.OPTIMIZER.lower() == 'sgd':
+        optimizer = optim.SGD(
+            model.parameters(),
+            lr=cfg.LEARNING_RATE,
+            weight_decay=cfg.WEIGHT_DECAY,
+            momentum=0.9
+        )
+    else:
+        optimizer = optim.AdamW(
+            model.parameters(),
+            lr=cfg.LEARNING_RATE,
+            weight_decay=cfg.WEIGHT_DECAY
+        )
+    return optimizer
 
-def prepare_dummy_video_data(num_samples: int, num_frames: int, image_size: Tuple[int, int], batch_size: int):
-    """Generates dummy video clip data for context training."""
-    clips = torch.randn(num_samples, num_frames, 3, *image_size)
-    # Target masks are for the middle frame
-    middle_frame_idx = num_frames // 2
-    masks = torch.randint(0, 2, (num_samples, 1, *image_size)).float()
+def get_scheduler(optimizer, cfg):
+    """Create learning rate scheduler based on configuration."""
+    if cfg.LR_SCHEDULER == 'step':
+        scheduler = optim.lr_scheduler.StepLR(
+            optimizer, 
+            step_size=cfg.LR_STEP_SIZE, 
+            gamma=cfg.LR_GAMMA
+        )
+    elif cfg.LR_SCHEDULER == 'cosine':
+        scheduler = optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, 
+            T_max=cfg.EPOCHS
+        )
+    elif cfg.LR_SCHEDULER == 'plateau':
+        scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+            optimizer, 
+            mode='min', 
+            factor=cfg.LR_GAMMA, 
+            patience=5
+        )
+    else:
+        scheduler = None
     
-    dataset = torch.utils.data.TensorDataset(clips, masks)
-    dataloader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=True)
-    print(f"Generated {num_samples} dummy video clips of {num_frames} frames each.")
-    return dataloader
+    return scheduler
 
-def save_checkpoint(model_state, path, filename):
-    """Saves model state."""
-    if not os.path.exists(path):
-        os.makedirs(path)
-    filepath = os.path.join(path, filename)
-    torch.save(model_state, filepath)
-    print(f"Checkpoint saved to {filepath}")
+def save_checkpoint(state: Dict[str, Any], checkpoint_path: str, filename: str, is_best: bool = False):
+    """Save model checkpoint."""
+    if not os.path.exists(checkpoint_path):
+        os.makedirs(checkpoint_path)
+    
+    filepath = os.path.join(checkpoint_path, filename)
+    torch.save(state, filepath)
+    
+    if is_best:
+        best_filepath = os.path.join(checkpoint_path, 'best_' + filename)
+        torch.save(state, best_filepath)
 
-def load_checkpoint(model, path, filename, device):
-    """Loads model state."""
-    filepath = os.path.join(path, filename)
+def load_checkpoint(model, optimizer, checkpoint_path: str, filename: str, device):
+    """Load model checkpoint."""
+    filepath = os.path.join(checkpoint_path, filename)
     try:
-        state = torch.load(filepath, map_location=device)
-        model.load_state_dict(state)
-        print(f"Checkpoint loaded successfully from {filepath}")
+        checkpoint = torch.load(filepath, map_location=device)
+        
+        model.load_state_dict(checkpoint['model_state_dict'])
+        if optimizer is not None and 'optimizer_state_dict' in checkpoint:
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+        
+        epoch = checkpoint.get('epoch', 0)
+        best_loss = checkpoint.get('best_loss', float('inf'))
+        
+        print(f"Checkpoint loaded from {filepath}")
+        print(f"Resuming from epoch {epoch}, best loss: {best_loss:.4f}")
+        
+        return epoch, best_loss
     except FileNotFoundError:
-        print(f"Checkpoint not found at {filepath}. Model weights are not loaded.")
+        print(f"Checkpoint not found at {filepath}")
+        return 0, float('inf')
+
+# --- Evaluation Metrics ---
+
+def calculate_mae(pred: torch.Tensor, target: torch.Tensor) -> float:
+    """Calculate Mean Absolute Error."""
+    return torch.mean(torch.abs(pred - target)).item()
+
+def calculate_iou(pred: torch.Tensor, target: torch.Tensor, threshold: float = 0.5) -> float:
+    """Calculate Intersection over Union."""
+    pred_binary = (pred > threshold).float()
+    target_binary = (target > threshold).float()
+    
+    intersection = torch.sum(pred_binary * target_binary).item()
+    union = torch.sum(torch.clamp(pred_binary + target_binary, 0, 1)).item()
+    
+    if union == 0:
+        return 1.0 if intersection == 0 else 0.0
+    return intersection / union
+
+def calculate_f_measure(pred: torch.Tensor, target: torch.Tensor, threshold: float = 0.5) -> Dict[str, float]:
+    """Calculate F-measure, precision, and recall."""
+    pred_binary = (pred > threshold).float()
+    target_binary = (target > threshold).float()
+    
+    tp = torch.sum(pred_binary * target_binary).item()
+    fp = torch.sum(pred_binary * (1 - target_binary)).item()
+    fn = torch.sum((1 - pred_binary) * target_binary).item()
+    
+    precision = tp / (tp + fp + 1e-8)
+    recall = tp / (tp + fn + 1e-8)
+    f_measure = 2 * precision * recall / (precision + recall + 1e-8)
+    
+    return {
+        'f_measure': f_measure,
+        'precision': precision,
+        'recall': recall
+    }
+
+def calculate_e_measure(pred: torch.Tensor, target: torch.Tensor) -> float:
+    """Calculate Enhanced-alignment measure (E-measure)."""
+    # Simplified E-measure calculation
+    pred_mean = torch.mean(pred)
+    target_mean = torch.mean(target)
+    
+    if target_mean == 0:  # All background
+        return 1.0 - pred_mean
+    elif target_mean == 1:  # All foreground
+        return pred_mean
+    else:
+        # Enhanced alignment measure
+        align_matrix = 1.0 - torch.abs(pred - target)
+        return torch.mean(align_matrix).item()
+
+def evaluate_batch(pred: torch.Tensor, target: torch.Tensor) -> Dict[str, float]:
+    """Evaluate a batch of predictions."""
+    # Apply sigmoid if predictions are logits
+    if pred.min() < 0 or pred.max() > 1:
+        pred = torch.sigmoid(pred)
+    
+    # Ensure same shape
+    if pred.shape != target.shape:
+        pred = torch.nn.functional.interpolate(
+            pred, size=target.shape[-2:], mode='bilinear', align_corners=False
+        )
+    
+    # Calculate metrics
+    mae = calculate_mae(pred, target)
+    iou = calculate_iou(pred, target)
+    f_metrics = calculate_f_measure(pred, target)
+    e_measure = calculate_e_measure(pred, target)
+    
+    return {
+        'mae': mae,
+        'iou': iou,
+        'f_measure': f_metrics['f_measure'],
+        'precision': f_metrics['precision'],
+        'recall': f_metrics['recall'],
+        'e_measure': e_measure
+    }
+
+def log_metrics(logger, metrics: Dict[str, float], phase: str, epoch: int):
+    """Log metrics to logger."""
+    log_str = f"{phase} - Epoch {epoch}: "
+    log_str += ", ".join([f"{k}: {v:.4f}" for k, v in metrics.items()])
+    logger.info(log_str)
+
+def print_model_summary(model, input_shape):
+    """Print model summary."""
+    def get_model_params(model):
+        total_params = sum(p.numel() for p in model.parameters())
+        trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        return total_params, trainable_params
+    
+    total, trainable = get_model_params(model)
+    print(f"Model Summary:")
+    print(f"Total parameters: {total:,}")
+    print(f"Trainable parameters: {trainable:,}")
+    print(f"Input shape: {input_shape}")
+    print("-" * 50)

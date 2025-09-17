@@ -1,3 +1,5 @@
+# saliency_model/model_components/model.py
+
 """
 Main Model (model.py)
 Assembles all components into the complete video saliency detection model
@@ -269,6 +271,9 @@ class VideoSaliencyModel(nn.Module):
         else:  # List of frames
             frame_list = inputs
         
+        if target_size is None and frame_list:
+            target_size = frame_list[0].shape[2:]
+
         current_frame_idx = len(frame_list) // 2  # Use middle frame as current
         current_frame = frame_list[current_frame_idx]
         
@@ -279,14 +284,14 @@ class VideoSaliencyModel(nn.Module):
             frame_features.append(encoder_feats)
         
         # 2. Temporal Bottleneck - enhance features with temporal context
-        if self.use_temporal:
+        if self.use_temporal and len(frame_features) > 1:
             enhanced_features = self.temporal_bottleneck(frame_features)
             current_features = enhanced_features[current_frame_idx]
         else:
             current_features = frame_features[current_frame_idx]
         
         # 3. FPN - fuse multi-scale features
-        if self.use_temporal:
+        if self.use_temporal and len(frame_features) > 1:
             # Use temporal features if available
             fpn_features = self.fpn(
                 frame_features[current_frame_idx], 
@@ -305,12 +310,25 @@ class VideoSaliencyModel(nn.Module):
         uncertainty_results = {}
         if self.use_uncertainty:
             uncertainty_results = self.uncertainty_head(
-                fpn_features[0],  # Use highest resolution features
+                fpn_features[0],  # Use highest resolution FPN features
                 saliency_map=saliency_initial,
                 return_components=return_intermediate
             )
             uncertainty = uncertainty_results['uncertainty']
+
+            # --- FIX: Upsample uncertainty map to match saliency map resolution ---
+            if uncertainty.shape[2:] != saliency_initial.shape[2:]:
+                uncertainty = F.interpolate(
+                    uncertainty,
+                    size=saliency_initial.shape[2:],
+                    mode='bilinear',
+                    align_corners=False
+                )
+                # Update the dictionary with the upsampled tensor
+                uncertainty_results['uncertainty'] = uncertainty
+            # --- END FIX ---
         else:
+            # If not using uncertainty head, create a dummy placeholder
             uncertainty = torch.ones_like(saliency_initial) * 0.5
         
         # 6. Refinement - iterative saliency enhancement
@@ -334,18 +352,11 @@ class VideoSaliencyModel(nn.Module):
                 prev_features = frame_features[current_frame_idx - 1]
                 curr_features = frame_features[current_frame_idx]
                 
-                flow = self.flow_head(prev_features[2], curr_features[2])  # Use F3 features
+                # Use F3 features (1/16 scale) for flow, as they are a good balance
+                # of semantics and resolution.
+                flow = self.flow_head(prev_features[2], curr_features[2])
                 flow_results['flow'] = flow
                 
-                # Compute temporal consistency if requested
-                if 'compute_temporal_loss' in kwargs and kwargs['compute_temporal_loss']:
-                    if current_frame_idx > 0:
-                        prev_saliency = kwargs.get('prev_saliency', final_saliency)
-                        temporal_loss = self.flow_head.compute_temporal_consistency_loss(
-                            prev_saliency, final_saliency, flow
-                        )
-                        flow_results['temporal_loss'] = temporal_loss
-        
         # Prepare final results
         results = {
             'saliency': final_saliency,
@@ -378,25 +389,28 @@ class VideoSaliencyModel(nn.Module):
         """Load pretrained encoder weights from pretext stage"""
         checkpoint = torch.load(checkpoint_path, map_location='cpu')
         
+        # Handle both full model and state_dict checkpoints
+        if 'model_state_dict' in checkpoint:
+            state_dict = checkpoint['model_state_dict']
+        else:
+            state_dict = checkpoint
+
         # Extract encoder weights
         encoder_state_dict = {}
-        for key, value in checkpoint.items():
+        for key, value in state_dict.items():
             if key.startswith('encoder.'):
                 new_key = key.replace('encoder.', '', 1)
                 encoder_state_dict[new_key] = value
         
+        if not encoder_state_dict:
+            print("[Warning] No 'encoder.' prefixed keys found in the checkpoint. Pretrained weights may not be loaded.")
+            return
+
         # Load into encoder
         missing, unexpected = self.encoder.load_state_dict(encoder_state_dict, strict=False)
         
-        if strict:
-            if missing:
-                raise RuntimeError(f"Missing encoder keys: {missing}")
-            if unexpected:
-                raise RuntimeError(f"Unexpected encoder keys: {unexpected}")
-        else:
-            if missing:
-                print(f"[Warning] Missing encoder keys: {missing}")
-            if unexpected:
-                print(f"[Warning] Unexpected encoder keys: {unexpected}")
-        
         print(f"Loaded pretrained encoder weights from {checkpoint_path}")
+        if missing:
+            print(f"[Info] Missing encoder keys: {missing}")
+        if unexpected:
+            print(f"[Info] Unexpected encoder keys: {unexpected}")
