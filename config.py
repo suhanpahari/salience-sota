@@ -12,7 +12,7 @@ class Config:
     DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
     CHECKPOINT_PATH = "./checkpoints/"
     LOG_PATH = "./logs/"
-    DATA_ROOT = "./dataset/DUTS/"  # Update this to your actual dataset root
+    DATA_ROOT = "./dataset/"  # Update this to your actual dataset root
     
     # Create directories if they don't exist
     os.makedirs(CHECKPOINT_PATH, exist_ok=True)

@@ -109,7 +109,14 @@ def train_pretext_stage():
     #     model, optimizer, Config.CHECKPOINT_PATH, cfg.SAVE_PATH, device
     # )
 
-    start_epoch, best_loss = 0, float('inf')
+    # start_epoch, best_loss = 0, float('inf')
+
+    if os.path.exists(os.path.join(Config.CHECKPOINT_PATH, cfg.BEST_MODEL_PATH)):
+        start_epoch, best_loss = load_checkpoint(
+            model, optimizer, Config.CHECKPOINT_PATH, cfg.BEST_MODEL_PATH, device
+        )
+    else:
+        start_epoch, best_loss = 0, float('inf')
     
     # Training loop
     logger.info("Starting training loop...")

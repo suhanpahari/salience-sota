@@ -16,15 +16,22 @@ DATASET_PATHS = {
     'DUTS-TE': {
         'images': 'DUTS-TE-Image',
         'masks': 'DUTS-TE-Mask'
+    },
+
+    'ECSSD': {
+        'images': 'images',
+        'masks': 'ground_truth_mask'
+    },
+
+    'DUT-OMRON': {
+        'images': 'DUT-OMRON-image',
+        'masks': 'DUT-OMRON-masks'
+    },
+
+    'ECSSD': {
+        'images': 'images',
+        'masks': 'ground_truth_mask'
     }
-    # 'MSRA10K': {
-    #     'images': 'Imgs',
-    #     'masks': 'Gts'
-    # },
-    # 'ECSSD': {
-    #     'images': 'images',
-    #     'masks': 'ground_truth_mask'
-    # }
 }
 
 class ImageDataset(Dataset):
