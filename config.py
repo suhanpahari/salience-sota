@@ -21,7 +21,7 @@ class Config:
     # --- Pretext (Stage A) settings ---
     class Pretext:
         MODE = 'pretext'
-        EPOCHS = 50
+        EPOCHS = 2000
         BATCH_SIZE = 16  # Adjust based on GPU memory
         IMG_SIZE = (224, 224)
         LEARNING_RATE = 1e-4
@@ -30,13 +30,13 @@ class Config:
         BEST_MODEL_PATH = "pretext_best.pth"
         
         # Datasets to use for training
-        TRAIN_DATASETS = ['DUTS-TR'] #['DUTS-TR', 'MSRA10K']
+        TRAIN_DATASETS = ['DUTS-TR', 'DUT-OMRON', 'ECSSD'] #['DUTS-TR', 'MSRA10K']
         VAL_DATASETS = ['DUTS-TE']  # Add validation datasets
         
         # Training parameters
         SAVE_INTERVAL = 5  # Save checkpoint every N epochs
         VALIDATION_INTERVAL = 1  # Validate every N epochs
-        EARLY_STOPPING_PATIENCE = 10  # Stop if no improvement for N epochs
+        EARLY_STOPPING_PATIENCE = 50  # Stop if no improvement for N epochs
         
         # Learning rate scheduler
         LR_SCHEDULER = 'cosine'  # 'cosine', 'step', or 'plateau'

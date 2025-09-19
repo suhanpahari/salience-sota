@@ -26,11 +26,6 @@ DATASET_PATHS = {
     'DUT-OMRON': {
         'images': 'DUT-OMRON-image',
         'masks': 'DUT-OMRON-masks'
-    },
-
-    'ECSSD': {
-        'images': 'images',
-        'masks': 'ground_truth_mask'
     }
 }
 
