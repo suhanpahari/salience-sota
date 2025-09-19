@@ -29,3 +29,25 @@
 #     check_dataset_files()
 
 
+import re
+
+cleaned = []
+with open("requirements.txt") as f:
+    for line in f:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        # Match package==version at start
+        m = re.match(r"([A-Za-z0-9._-]+)==([\w\d\.\-]+)", line)
+        if m:
+            cleaned.append(line)
+        else:
+            # Take only package name before @ or space
+            pkg = line.split("@")[0].strip()
+            if pkg:
+                cleaned.append(pkg)
+
+with open("requirements_clean.txt", "w") as f:
+    f.write("\n".join(cleaned) + "\n")
+
+print("✅ Cleaned requirements saved to requirements_clean.txt")
