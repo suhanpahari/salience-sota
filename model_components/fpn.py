@@ -107,12 +107,19 @@ class PyramidPoolingModule(nn.Module):
         super().__init__()
         self.pool_scales = pool_scales
         
+        
         self.pools = nn.ModuleList()
+        num_groups = 32 # Define the number of groups for GroupNorm
         for scale in pool_scales:
+            pooled_channels = out_channels // len(pool_scales)
+            # Ensure num_groups is not greater than the number of channels
+            current_num_groups = min(num_groups, pooled_channels)
+
             self.pools.append(nn.Sequential(
                 nn.AdaptiveAvgPool2d(scale),
-                nn.Conv2d(in_channels, out_channels // len(pool_scales), kernel_size=1),
-                nn.BatchNorm2d(out_channels // len(pool_scales)),
+                nn.Conv2d(in_channels, pooled_channels, kernel_size=1),
+                # Replace BatchNorm2d with GroupNorm
+                nn.GroupNorm(num_groups=current_num_groups, num_channels=pooled_channels),
                 nn.GELU()
             ))
         

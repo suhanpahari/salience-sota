@@ -98,6 +98,7 @@ def get_image_loaders(cfg):
     """
     Creates and returns the data loaders for pretext (Stage A) training.
     """
+    # --- Create the Training Dataset and DataLoader ---
     train_dataset = ImageDataset(
         dataset_names=cfg.Pretext.TRAIN_DATASETS,
         root_path=cfg.DATA_ROOT,
@@ -109,12 +110,28 @@ def get_image_loaders(cfg):
         train_dataset,
         batch_size=cfg.Pretext.BATCH_SIZE,
         shuffle=True,
-        num_workers=4, # Adjust based on your system
+        num_workers=4, 
         pin_memory=True
     )
-
-    # You can create a validation loader here in a similar way if needed
-    # val_loader = ...
-
     print(f"Created image train loader with {len(train_dataset)} samples.")
-    return train_loader, None # Returning None for val_loader for now
+
+    # --- Create the Validation Dataset and DataLoader ---
+    val_loader = None
+    if cfg.Pretext.VAL_DATASETS:
+        val_dataset = ImageDataset(
+            dataset_names=cfg.Pretext.VAL_DATASETS,
+            root_path=cfg.DATA_ROOT,
+            image_size=cfg.Pretext.IMG_SIZE,
+            is_train=False # Set is_train to False for validation
+        )
+        
+        val_loader = DataLoader(
+            val_dataset,
+            batch_size=cfg.Pretext.BATCH_SIZE, # You can use a different batch size for validation if you want
+            shuffle=False, # No need to shuffle validation data
+            num_workers=4,
+            pin_memory=True
+        )
+        print(f"Created image validation loader with {len(val_dataset)} samples.")
+
+    return train_loader, val_loader

@@ -196,10 +196,12 @@ class ASPPModule(nn.Module):
         
         modules = []
         
+        num_groups = 32 # Define the number of groups for GroupNorm
+
         # 1x1 conv
         modules.append(nn.Sequential(
             nn.Conv2d(in_channels, out_channels, kernel_size=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            nn.GroupNorm(num_groups, out_channels), # Corrected
             nn.GELU()
         ))
         
@@ -208,7 +210,7 @@ class ASPPModule(nn.Module):
             modules.append(nn.Sequential(
                 nn.Conv2d(in_channels, out_channels, kernel_size=3, 
                          padding=rate, dilation=rate, bias=False),
-                nn.BatchNorm2d(out_channels),
+                nn.GroupNorm(num_groups, out_channels), # Corrected
                 nn.GELU()
             ))
         
@@ -216,7 +218,7 @@ class ASPPModule(nn.Module):
         modules.append(nn.Sequential(
             nn.AdaptiveAvgPool2d(1),
             nn.Conv2d(in_channels, out_channels, kernel_size=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            nn.GroupNorm(num_groups, out_channels), # Corrected
             nn.GELU()
         ))
         
@@ -225,7 +227,7 @@ class ASPPModule(nn.Module):
         # Final projection
         self.project = nn.Sequential(
             nn.Conv2d(out_channels * len(modules), out_channels, kernel_size=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            nn.GroupNorm(num_groups, out_channels), # Corrected
             nn.GELU(),
             nn.Dropout2d(0.1)
         )

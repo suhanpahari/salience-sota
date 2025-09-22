@@ -109,14 +109,14 @@ def train_pretext_stage():
     #     model, optimizer, Config.CHECKPOINT_PATH, cfg.SAVE_PATH, device
     # )
 
-    # start_epoch, best_loss = 0, float('inf')
+    start_epoch, best_loss = 0, float('inf')
 
-    if os.path.exists(os.path.join(Config.CHECKPOINT_PATH, cfg.BEST_MODEL_PATH)):
-        start_epoch, best_loss = load_checkpoint(
-            model, optimizer, Config.CHECKPOINT_PATH, cfg.BEST_MODEL_PATH, device
-        )
-    else:
-        start_epoch, best_loss = 0, float('inf')
+    # if os.path.exists(os.path.join(Config.CHECKPOINT_PATH, cfg.BEST_MODEL_PATH)):
+    #     start_epoch, best_loss = load_checkpoint(
+    #         model, optimizer, Config.CHECKPOINT_PATH, cfg.BEST_MODEL_PATH, device
+    #     )
+    # else:
+    #     start_epoch, best_loss = 0, float('inf')
     
     # Training loop
     logger.info("Starting training loop...")
@@ -219,12 +219,18 @@ def train_pretext_stage():
         
         # Save checkpoint
         if (epoch + 1) % cfg.SAVE_INTERVAL == 0 or is_best:
+            # Convert config to a regular dict, excluding any non-picklable objects
+            config_dict = {}
+            for key, value in vars(cfg).items():
+                if isinstance(value, (int, float, str, bool, list, dict, tuple)):
+                    config_dict[key] = value
+
             checkpoint = {
                 'epoch': epoch + 1,
                 'model_state_dict': model.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'best_loss': best_loss,
-                'config': vars(cfg)
+                'config': config_dict
             }
             
             save_checkpoint(
