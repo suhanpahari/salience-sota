@@ -1,11 +1,8 @@
-# saliency_model/datasets/video_loader.py
-
 import os
 from PIL import Image
 import torch
 from torch.utils.data import Dataset, DataLoader
 from torchvision import transforms
-import random
 
 # --- Define dataset-specific paths ---
 VIDEO_DATASET_PATHS = {
@@ -14,10 +11,8 @@ VIDEO_DATASET_PATHS = {
         'masks': 'Annotations/480p'
     },
     'DAVSOD': {
-        'frames': 'train',
-        'masks': 'train_masks'
+        'custom_structure': True  # Handle separately
     }
-    # Add other video datasets here
 }
 
 class VideoDataset(Dataset):
@@ -35,29 +30,64 @@ class VideoDataset(Dataset):
                 print(f"Warning: Dataset '{name}' path configuration not found. Skipping.")
                 continue
 
-            frame_dir = os.path.join(root_path, name, VIDEO_DATASET_PATHS[name]['frames'])
-            mask_dir = os.path.join(root_path, name, VIDEO_DATASET_PATHS[name]['masks'])
-            
-            # Each subfolder is a video sequence
-            for seq_name in sorted(os.listdir(frame_dir)):
-                seq_frame_dir = os.path.join(frame_dir, seq_name)
-                seq_mask_dir = os.path.join(mask_dir, seq_name)
-                
-                frames = sorted(os.listdir(seq_frame_dir))
-                if len(frames) >= clip_len:
-                    # Create clips from the sequence
+            if VIDEO_DATASET_PATHS[name].get('custom_structure', False):
+                # Custom structure for DAVSOD
+                split_folder = 'TrainingSet' if is_train else 'ValidationSet'
+                inner_folder = 'Training Set' if is_train else 'Validation Set'
+
+                davsod_path = os.path.join(root_path, name, split_folder, inner_folder)
+                if not os.path.exists(davsod_path):
+                    print(f"[ERROR] DAVSOD path not found: {davsod_path}")
+                    continue
+
+                for seq_name in sorted(os.listdir(davsod_path)):
+                    seq_path = os.path.join(davsod_path, seq_name)
+                    img_dir = os.path.join(seq_path, 'Imgs')
+                    mask_dir = os.path.join(seq_path, 'GT_object_level')
+
+                    if not os.path.isdir(img_dir) or not os.path.isdir(mask_dir):
+                        print(f"[WARN] Skipping {seq_name}: missing 'Imgs' or 'GT_object_level'")
+                        continue
+
+                    frames = sorted(os.listdir(img_dir))
+                    if len(frames) < clip_len:
+                        continue
+
+                    for i in range(len(frames) - clip_len + 1):
+                        frame_paths = [os.path.join(img_dir, f) for f in frames[i:i+clip_len]]
+                        mask_paths = [os.path.join(mask_dir, f.replace('.jpg', '.png')) for f in frames[i:i+clip_len]]
+                        self.clips.append((frame_paths, mask_paths))
+
+            else:
+                # Standard folder structure (e.g. DAVIS)
+                frame_dir = os.path.join(root_path, name, VIDEO_DATASET_PATHS[name]['frames'])
+                mask_dir = os.path.join(root_path, name, VIDEO_DATASET_PATHS[name]['masks'])
+
+                for seq_name in sorted(os.listdir(frame_dir)):
+                    seq_frame_dir = os.path.join(frame_dir, seq_name)
+                    seq_mask_dir = os.path.join(mask_dir, seq_name)
+
+                    if not os.path.isdir(seq_frame_dir) or not os.path.isdir(seq_mask_dir):
+                        print(f"[WARN] Skipping {seq_name}: missing frames or masks")
+                        continue
+
+                    frames = sorted(os.listdir(seq_frame_dir))
+                    if len(frames) < clip_len:
+                        continue
+
                     for i in range(len(frames) - clip_len + 1):
                         frame_paths = [os.path.join(seq_frame_dir, f) for f in frames[i:i+clip_len]]
                         mask_paths = [os.path.join(seq_mask_dir, f.replace('.jpg', '.png')) for f in frames[i:i+clip_len]]
                         self.clips.append((frame_paths, mask_paths))
-        
+
+        if not self.clips:
+            print("[WARN] No video clips loaded. Check dataset paths and clip length.")
+
         # Define transformations
         self.transform_img = self.get_img_transform()
         self.transform_mask = self.get_mask_transform()
 
     def get_img_transform(self):
-        # Augmentations for video should be consistent across a clip
-        # For simplicity, we apply basic transformations here
         return transforms.Compose([
             transforms.Resize(self.image_size),
             transforms.ToTensor(),
@@ -75,7 +105,7 @@ class VideoDataset(Dataset):
 
     def __getitem__(self, idx):
         frame_paths, mask_paths = self.clips[idx]
-        
+
         clip_frames = []
         clip_masks = []
 
@@ -86,24 +116,18 @@ class VideoDataset(Dataset):
             clip_frames.append(self.transform_img(frame))
             clip_masks.append(self.transform_mask(mask))
 
-        # Stack frames to form a clip tensor: [T, C, H, W]
-        clip_frames = torch.stack(clip_frames, 0)
+        clip_frames = torch.stack(clip_frames, 0)  # [T, C, H, W]
         clip_masks = torch.stack(clip_masks, 0)
 
-        # Permute to [C, T, H, W] for models that expect this format
-        # Or keep as [T, C, H, W] - let's match the model's expectation.
-        # The model's forward pass converts [B, T, C, H, W] to a list of frames.
-        # So loader should output [T, C, H, W] which DataLoader batches to [B, T, C, H, W].
-        
-        # Return the clip and the mask for the middle frame as the target
         middle_frame_idx = self.clip_len // 2
         target_mask = clip_masks[middle_frame_idx]
 
         return clip_frames, target_mask
 
+
 def get_video_loaders(cfg):
     """
-    Creates and returns the data loaders for context (Stage B) training.
+    Creates and returns train and validation loaders for video saliency.
     """
     train_dataset = VideoDataset(
         dataset_names=cfg.Context.TRAIN_DATASETS,
@@ -113,13 +137,30 @@ def get_video_loaders(cfg):
         is_train=True
     )
 
+    val_dataset = VideoDataset(
+        dataset_names=cfg.Context.TRAIN_DATASETS,  # Use same dataset name
+        root_path=cfg.DATA_ROOT,
+        image_size=cfg.Context.IMG_SIZE,
+        clip_len=cfg.Context.CLIP_LENGTH,
+        is_train=False  # Load from validation split
+    )
+
     train_loader = DataLoader(
         train_dataset,
         batch_size=cfg.Context.BATCH_SIZE,
         shuffle=True,
-        num_workers=4, # Adjust based on your system
+        num_workers=4,
+        pin_memory=True
+    )
+
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=cfg.Context.BATCH_SIZE,
+        shuffle=False,
+        num_workers=4,
         pin_memory=True
     )
 
     print(f"Created video train loader with {len(train_dataset)} clips.")
-    return train_loader, None # Returning None for val_loader
+    print(f"Created video val loader with {len(val_dataset)} clips.")
+    return train_loader, val_loader

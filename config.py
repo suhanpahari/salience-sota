@@ -60,8 +60,8 @@ class Config:
         LOAD_PRETEXT_PATH = "pretext_best.pth"  # Load best pretext weights
         
         # Datasets to use for training
-        TRAIN_DATASETS = ['DAVIS', 'DAVSOD']
-        VAL_DATASETS = ['DAVIS']  # Add validation datasets
+        TRAIN_DATASETS = ['DAVSOD']
+        VAL_DATASETS = ['DAVSOD']  # Add validation datasets
         
         # Training parameters
         SAVE_INTERVAL = 5
